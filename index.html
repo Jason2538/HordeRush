@@ -464,19 +464,33 @@ function step(dt){
       if(e.proj){G.proj.push({x:e.x,y:e.y,o:foe,d:e.dmg,kind:e.proj,spd:e.proj==="orb"?170:260,splash:e.splash});
         if(e.dbl){const o2=gobsNear(foe.x,foe.y,30).find(o=>o!==foe);if(o2)G.proj.push({x:e.x,y:e.y,o:o2,d:e.dmg,kind:"arrow",spd:260})}}
       else{hit(foe,e.dmg);if(e.cleave)for(const o of gobsNear(e.x,e.y-4,12))if(o!==foe)hit(o,e.dmg*.5)}}
+    // ---- map-aware steering (before and during contact) ----
+    if(e.lane===undefined){e.lane=(Math.random()-.5)*1.6;e.vx=0;e.vy=dir*e.spd*.5;e.wt=Math.random()*9}
+    e.wt+=dt;
+    const half=ly=>{const k=corr(ly);return Math.max(1,k.w/2-e.r-3)};
+    const flow=(ly,bias)=>corr(ly).cx+Math.max(-1,Math.min(1,bias))*half(ly);
+    // lane = where across the canyon this one walks (-1 left wall … +1 right wall): drifts slowly, dodges a blocked ally
+    e.lane+=Math.sin(e.wt*.7)*.12*dt;
+    if(ahead&&!foe)e.lane+=(e.x>=ahead.x?1:-1)*1.4*dt;
+    e.lane=Math.max(-.92,Math.min(.92,e.lane));
+    const LA=24+e.spd*.5;                      // faster units look further ahead, so corners get cut smoothly
     let tx=null,ty=0,spd=e.spd;
-    const lane=(ly,x)=>{const k=corr(ly);return Math.max(k.cx-k.w/2+e.r+2,Math.min(k.cx+k.w/2-e.r-2,x))};
-    if(foe){ // ranged units keep their distance and back off when rushed
-      if(e.proj&&nd<e.range*.45){ty=e.y-Math.sign(near.y-e.y||dir)*24;tx=lane(ty,e.x+(e.x-near.x));spd*=.7}}
+    if(foe){                                   // ranged units keep their distance and back off along the canyon when rushed
+      if(e.proj&&nd<e.range*.45){ty=e.y-Math.sign(near.y-e.y||dir)*LA;tx=flow(ty,(e.x-near.x)/half(e.y)+e.lane*.3);spd*=.7}}
     else if(best){const dy=best.y-e.y;
-      if(Math.abs(dy)>26){ty=e.y+Math.sign(dy)*26;tx=lane(ty,best.x)}   // follow the canyon toward the target
-      else{tx=best.x;ty=best.y}}                                          // close in directly
-    else{ty=e.y+dir*28;tx=lane(ty,e.x)}                                   // nothing sensed: advance along the canyon
-    let vx=0,vy=0;
-    if(tx!==null){const dx=tx-e.x,dy=ty-e.y,d=Math.hypot(dx,dy)||1;vx=dx/d*spd;vy=dy/d*spd;
-      if(ahead&&!foe){const sgn=Math.sign(e.x-ahead.x)||(e.x<corr(e.y).cx?1:-1);vx+=sgn*spd*.6}}  // sidestep a blocked ally
+      if(Math.abs(dy)>LA){ty=e.y+Math.sign(dy)*LA;tx=flow(ty,(best.x-corr(ty).cx)/half(ty)*.7+e.lane*.3)}  // approach through the canyon
+      else{tx=best.x;ty=best.y}}                                                                    // close in directly
+    else{                                      // nothing sensed: follow the canyon, anticipating the next bend
+      const y1=e.y+dir*LA,y2=e.y+dir*LA*2.2;ty=y1;tx=flow(y1,e.lane)*.6+flow(y2,e.lane)*.4;
+      const wNow=corr(e.y).w,wAh=corr(y2).w;if(wAh<wNow)spd*=.75+.25*wAh/wNow}                // ease off where it narrows
+    let dvx=0,dvy=0;
+    if(tx!==null){const dx=tx-e.x,dy=ty-e.y,d=Math.hypot(dx,dy)||1;dvx=dx/d*spd;dvy=dy/d*spd}
+    {const k=corr(e.y),l=k.cx-k.w/2,r=k.cx+k.w/2,m=e.r+7;if(e.x-l<m)dvx+=(m-(e.x-l))*6;if(r-e.x<m)dvx-=(m-(r-e.x))*6} // keep off the walls
+    const acc=Math.min(1,dt*(foe?10:5));e.vx+=(dvx-e.vx)*acc;e.vy+=(dvy-e.vy)*acc;                   // inertia, no snapping
+    let vx=e.vx,vy=e.vy;
     if(e.kb){vy+=e.kb;e.kb*=Math.pow(.05,dt);if(Math.abs(e.kb)<5)e.kb=0}
     e.x+=vx*dt+px*Math.min(1,dt*10);e.y+=vy*dt+py*Math.min(1,dt*10);
+    {const fx=foe?foe.x-e.x:vx,fy=foe?foe.y-e.y:vy;if(fx*fx+fy*fy>1){const ta=Math.atan2(fy,fx),ca=e.ang??ta,da=Math.atan2(Math.sin(ta-ca),Math.cos(ta-ca));e.ang=ca+da*Math.min(1,dt*8)}}
     const k=corr(e.y),lo=k.cx-k.w/2+e.r,hi=k.cx+k.w/2-e.r;e.x=Math.max(lo,Math.min(hi,e.x));
     if(!e.t&&e.y>G.mapH+30)e.y=G.mapH+30;
     if(e.t&&e.y>G.mapH+40){e.dead=true;G.leaked++;G.hp=Math.max(0,G.hp-(e.big?5:1))}
@@ -508,7 +522,8 @@ function draw(){
   ctx.drawImage(mapC,0,-OFF,WW,mapC.height/MS);ctx.drawImage(decC,0,-OFF,WW,decC.height/MS);
   const y0=G.camY-20,y1=G.camY+vh+20;
   for(const t of G.tor){ctx.save();ctx.translate(t.x,t.y);const a=Math.min(1,t.t*3,(t.life-t.t)*2);ctx.globalAlpha=.5*a;for(let i=0;i<5;i++){ctx.rotate(t.t*6+i);ctx.strokeStyle="#c9b6ff";ctx.lineWidth=2;ctx.beginPath();ctx.arc(0,0,10+i*9,0,2.2);ctx.stroke()}ctx.restore()}
-  for(const e of G.ent){if(e.y<y0||e.y>y1)continue;const s=SPR[e.sp],z=e.big?40:26;ctx.drawImage(s,e.x-z/2,e.y-z/2,z,z)}
+  for(const e of G.ent){if(e.y<y0||e.y>y1)continue;const s=SPR[e.sp],z=e.big?40:26,base=e.t?Math.PI/2:-Math.PI/2;
+    ctx.save();ctx.translate(e.x,e.y);ctx.rotate((e.ang??base)-base);ctx.drawImage(s,-z/2,-z/2,z,z);ctx.restore()}
   for(const a of G.proj){
     if(a.kind==="arrow"){ctx.strokeStyle="#e9dcc0";ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(a.x-Math.cos(a.ang||0)*6,a.y-Math.sin(a.ang||0)*6);ctx.stroke()}
     else if(a.kind==="orb"){ctx.fillStyle="#b99cff";ctx.beginPath();ctx.arc(a.x,a.y,2.6,0,7);ctx.fill();ctx.fillStyle="#fff";ctx.beginPath();ctx.arc(a.x,a.y,1,0,7);ctx.fill()}
