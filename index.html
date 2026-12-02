@@ -281,15 +281,29 @@ const skNext=id=>{const l=skLv(id)+1;return l*(l+1)/2};
 const WW=400;let G;
 function rng(seed){return()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}}
 function gobTotal(l){return l===1?270:l===2?1100:Math.round(1100*Math.pow(1.35,l-2))}
-function newLevel(){
-  const L=S.level,R=rng(L*7919+13),mapH=950+Math.min(L,8)*110;
-  const wMin=L===1?62:56,wMax=L===1?86:140;
-  let y=mapH+120,cx=150+R()*100,w=wMin+R()*(wMax-wMin);const keys=[];
+function newLevel(keep){
+  // every new level / retry gets a fresh random seed; reloading the page keeps the current map
+  if(!keep||!S.mapSeed){S.mapSeed=(Math.random()*2147483647)>>>0;try{save()}catch(e){}}
+  const L=S.level,R=rng(S.mapSeed);
+  // per-map style: overall width, how much it varies, how hard it swings sideways, how long the straights are
+  const mapH=850+Math.min(L,8)*110+Math.floor(R()*350);
+  const wMin=(L===1?54:42)+R()*28, wMax=Math.min(L===1?118:175, wMin+25+R()*(L===1?45:110));
+  const swing=30+R()*140, segMin=50+R()*90, segMax=segMin+70+R()*190, edge=22;
+  const rw=()=>wMin+R()*(wMax-wMin);
+  const fitX=(x,w)=>Math.max(w/2+edge,Math.min(WW-w/2-edge,x));
+  let y=mapH+120,w=rw(),cx=fitX(120+R()*160,w);const keys=[];
   while(y>-420){
-    keys.push({y,cx,w});y-=110+R()*170;keys.push({y,cx,w});
-    const nw=wMin+R()*(wMax-wMin);let ncx=cx+(R()<.5?-1:1)*(40+R()*110);
-    ncx=Math.max(nw/2+34,Math.min(WW-nw/2-34,ncx));
-    y-=Math.max(Math.abs(ncx-cx),Math.abs(nw-w)/2,26);cx=ncx;w=nw;
+    keys.push({y,cx,w});y-=segMin+R()*(segMax-segMin);keys.push({y,cx,w});
+    const r=R();let ncx=cx,nw=w;
+    if(r<.45){nw=rw();ncx=cx+(R()<.5?-1:1)*(20+R()*swing)}                        // bend
+    else if(r<.65){nw=R()<.5?wMin+R()*(wMax-wMin)*.25:wMax-R()*(wMax-wMin)*.2}       // funnel / opening
+    else if(r<.8){nw=Math.min(WW-2*edge,wMax*(1.2+R()*.5));ncx=WW/2+(R()-.5)*60}     // wide chamber
+    else{ // quick zig-zag
+      const d=(R()<.5?-1:1)*(25+R()*swing*.7);const zx=fitX(cx+d,w);y-=Math.max(Math.abs(zx-cx),22);keys.push({y,cx:zx,w});
+      y-=20+R()*40;keys.push({y,cx:zx,w});ncx=cx-d*.3}
+    ncx=fitX(ncx,nw);
+    const last=keys[keys.length-1];
+    y-=Math.max(Math.abs(ncx-last.cx),Math.abs(nw-last.w)/2,24);cx=ncx;w=nw;
   }
   keys.push({y,cx,w});keys.reverse();
   const torches=[];
@@ -314,7 +328,7 @@ function buildMap(){
   MS=Math.min(2,sc*dpr)||1;const ch=(G.mapH+OFF+200);
   mapC=document.createElement("canvas");mapC.width=WW*MS;mapC.height=ch*MS;
   decC=document.createElement("canvas");decC.width=mapC.width;decC.height=mapC.height;
-  const c=mapC.getContext("2d"),R=rng(S.level*31+5);c.scale(MS,MS);c.translate(0,OFF);
+  const c=mapC.getContext("2d"),R=rng((S.mapSeed||1)+7);c.scale(MS,MS);c.translate(0,OFF);
   c.fillStyle="#2c313b";c.fillRect(0,-OFF,WW,ch);
   for(let i=0;i<900;i++){c.fillStyle=`rgba(${R()<.5?"255,255,255":"0,0,0"},${.006+R()*.014})`;c.beginPath();c.arc(R()*WW,-OFF+R()*ch,4+R()*22,0,7);c.fill()}
   const top=-OFF,bot=G.mapH+200,L=[],Rr=[];
@@ -765,7 +779,7 @@ $("aLogout").onclick=()=>authDo(async()=>{await cloudSave().catch(()=>{});const 
 setInterval(()=>{if(user)cloudSave().catch(()=>{})},30000);
 
 // ================= loop =================
-newLevel();resize();buildMap();applyLang();offline();
+newLevel(true);resize();buildMap();applyLang();offline();
 addEventListener("resize",resize);
 document.addEventListener("visibilitychange",()=>{if(document.hidden){save();if(user)cloudSave().catch(()=>{})}else{offline();last=performance.now()}});
 let last=performance.now(),uiT=0,saveT=0;
